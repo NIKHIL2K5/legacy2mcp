@@ -188,7 +188,7 @@ See a [sample report from a real open-source app](docs/sample-report/).
 ## Supported frameworks
 
 - **Python:** Flask, FastAPI, Django, click/typer, argparse, Celery, APScheduler
-- **JavaScript / TypeScript:** Express, Fastify, NestJS, Next.js API routes, commander,
+- **JavaScript / TypeScript:** Express, Fastify, NestJS controllers and route guards, Next.js API routes, commander,
   node-cron, BullMQ, amqplib, kafkajs
 - **Java:** Spring Boot (`@RestController`, `@Controller`, `@RequestMapping`),
   Java Servlets (`@WebServlet`, `WEB-INF/web.xml`), JAX-RS (`@Path`)

@@ -49,10 +49,11 @@ DELETE_VERBS = {
     "bulk_delete",
 }
 _AUTH_MIDDLEWARE_RE = re.compile(
-    r"(auth|login|jwt|token|permission|session|protect|guard|require_?user|verify|passport|current_user|admin"
+    r"(auth|login|jwt|token|permission|session|protect|require_?user|verify|passport|current_user|admin"
     r"|secured)",
     re.IGNORECASE,
 )
+_AUTH_GUARD_RE = re.compile(r"(auth|jwt)", re.IGNORECASE)
 # Decorators/middleware that switch authentication *off* or aren't about it:
 # @login_not_required, @permission_classes([AllowAny]), @csrf_exempt, ...
 _NOT_AUTH_MIDDLEWARE_RE = re.compile(
@@ -82,6 +83,11 @@ def is_auth_middleware(qualified: str) -> bool:
         # a login check in onRequestStart/onRequest is the app-wide gate.
         return True
     name = _middleware_name(qualified)
+    guard_name = name.split("(", 1)[0]
+    if guard_name.lower().endswith("guard"):
+        return bool(_AUTH_GUARD_RE.search(guard_name)) and not _NOT_AUTH_MIDDLEWARE_RE.search(
+            guard_name
+        )
     return bool(_AUTH_MIDDLEWARE_RE.search(name)) and not _NOT_AUTH_MIDDLEWARE_RE.search(name)
 
 

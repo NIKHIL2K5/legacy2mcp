@@ -1287,6 +1287,30 @@ class JavaScriptAnalyzer:
 
             return qualified.rsplit(".", 1)[-1], args
 
+        def guard_expression(node):
+            if node.type == "call_expression":
+                function = node.child_by_field_name("function")
+                name = _dotted(function)
+                if not name:
+                    return None
+                arguments = node.child_by_field_name("arguments")
+                return imports.qualify(name) + (_text(arguments) if arguments is not None else "()")
+
+            name = _dotted(node)
+            return imports.qualify(name) if name else None
+
+        def guard_metadata(decorators):
+            guards = []
+            for decorator in decorators:
+                info = decorator_info(decorator)
+                if info is None or info[0] != "UseGuards":
+                    continue
+                for argument in info[1]:
+                    guard = guard_expression(argument)
+                    if guard and guard not in guards:
+                        guards.append(guard)
+            return guards
+
         def parameter_info(method_node):
             """Extract HTTP input parameters from NestJS parameter decorators."""
             params_node = method_node.child_by_field_name("parameters")
@@ -1407,6 +1431,7 @@ class JavaScriptAnalyzer:
             if controller_prefix is None:
                 continue
 
+            controller_guards = guard_metadata(class_decorators)
             class_body = declaration.child_by_field_name("body")
             if class_body is None:
                 continue
@@ -1471,6 +1496,11 @@ class JavaScriptAnalyzer:
                             method=method,
                             path=path,
                             params=parameter_info(child),
+                            middleware=list(
+                                dict.fromkeys(
+                                    [*controller_guards, *guard_metadata(method_decorators)]
+                                )
+                            ),
                         )
                     )
                     break

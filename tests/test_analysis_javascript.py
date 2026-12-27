@@ -7,6 +7,7 @@ import pytest
 
 from legacy2mcp.analysis.analyzers import javascript
 from legacy2mcp.analysis.analyzers.javascript import next_route_path, resolve_specifier
+from legacy2mcp.analysis.risk.rules import is_authenticated
 from legacy2mcp.analysis.walk import SourceFile
 
 pytestmark = pytest.mark.skipif(not javascript.available(), reason="tree-sitter not installed")
@@ -24,6 +25,18 @@ def _func(result, qualname):
 
 def _effects(result, qualname):
     return [(e.kind, e.op, e.detail) for e in _func(result, qualname).side_effects]
+
+
+def _nest_route_metadata(result):
+    return sorted(
+        (
+            entry.method,
+            entry.path,
+            entry.middleware,
+            is_authenticated(entry, False),
+        )
+        for entry in result.entry_points
+    )
 
 
 def test_specifier_and_next_paths():
@@ -267,6 +280,198 @@ def test_nestjs_controller_routes():
     ]
 
     assert "nestjs" in result.frameworks
+
+
+def test_nestjs_controller_guards_inherit_without_leaking_between_controllers():
+    result = _analyze(
+        "src/users.controller.ts",
+        """
+        import { Controller, Get, UseGuards } from "@nestjs/common";
+        import { AuthGuard } from "@nestjs/passport";
+        import { RolesGuard } from "./roles.guard";
+
+        @Controller("users")
+        @UseGuards(AuthGuard("jwt"), RolesGuard)
+        @UseGuards(RolesGuard)
+        export class UsersController {
+          @Get()
+          findAll() { return []; }
+
+          @Get(":id")
+          findOne() { return {}; }
+        }
+
+        @Controller("health")
+        export class HealthController {
+          @Get()
+          status() { return {}; }
+        }
+        """,
+    )
+
+    assert _nest_route_metadata(result) == [
+        ("GET", "/health", [], False),
+        (
+            "GET",
+            "/users",
+            ['@nestjs/passport.AuthGuard("jwt")', "src/roles.guard.RolesGuard"],
+            True,
+        ),
+        (
+            "GET",
+            "/users/{id}",
+            ['@nestjs/passport.AuthGuard("jwt")', "src/roles.guard.RolesGuard"],
+            True,
+        ),
+    ]
+
+
+def test_nestjs_method_guards_combine_and_remain_route_local():
+    result = _analyze(
+        "src/orders.controller.ts",
+        """
+        import { Controller, Get, UseGuards } from "@nestjs/common";
+        import { AuthGuard } from "@nestjs/passport";
+        import { RolesGuard } from "./roles.guard";
+        import { ThrottlerGuard } from "@nestjs/throttler";
+
+        @Controller("orders")
+        @UseGuards(AuthGuard("jwt"))
+        export class OrdersController {
+          @Get()
+          @UseGuards(RolesGuard, ThrottlerGuard)
+          @UseGuards(RolesGuard)
+          list() { return []; }
+
+          @Get(":id")
+          @UseGuards(ThrottlerGuard)
+          get() { return {}; }
+        }
+        """,
+    )
+
+    assert _nest_route_metadata(result) == [
+        (
+            "GET",
+            "/orders",
+            [
+                '@nestjs/passport.AuthGuard("jwt")',
+                "src/roles.guard.RolesGuard",
+                "@nestjs/throttler.ThrottlerGuard",
+            ],
+            True,
+        ),
+        (
+            "GET",
+            "/orders/{id}",
+            [
+                '@nestjs/passport.AuthGuard("jwt")',
+                "@nestjs/throttler.ThrottlerGuard",
+            ],
+            True,
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "imports, decorator, expected, controller, get",
+    [
+        (
+            'import { Controller, Get, UseGuards } from "@nestjs/common";\n'
+            'import { JwtAuthGuard } from "./jwt-auth.guard";',
+            "@UseGuards(JwtAuthGuard)",
+            "src/jwt-auth.guard.JwtAuthGuard",
+            "@Controller",
+            "@Get",
+        ),
+        (
+            'import { Controller, Get, UseGuards as ApplyGuards } from "@nestjs/common";\n'
+            'import { AuthGuard as PassportGuard } from "@nestjs/passport";',
+            '@ApplyGuards(PassportGuard("jwt"))',
+            '@nestjs/passport.AuthGuard("jwt")',
+            "@Controller",
+            "@Get",
+        ),
+        (
+            'import * as Nest from "@nestjs/common";\n'
+            'import * as Passport from "@nestjs/passport";',
+            '@Nest.UseGuards(Passport.AuthGuard("jwt"))',
+            '@nestjs/passport.AuthGuard("jwt")',
+            "@Nest.Controller",
+            "@Nest.Get",
+        ),
+    ],
+)
+def test_nestjs_guard_import_variations(imports, decorator, expected, controller, get):
+    result = _analyze(
+        "src/guarded.controller.ts",
+        f"""
+        {imports}
+
+        {controller}("guarded")
+        export class GuardedController {{
+          {get}()
+          {decorator}
+          route() {{ return {{}}; }}
+        }}
+        """,
+    )
+
+    assert _nest_route_metadata(result) == [
+        ("GET", "/guarded", [expected], True),
+    ]
+
+
+@pytest.mark.parametrize(
+    "guard, middleware",
+    [
+        ("RolesGuard", "RolesGuard"),
+        ("ThrottlerGuard", "ThrottlerGuard"),
+        ("PermissionsGuard", "PermissionsGuard"),
+        ("PermissionsGuard()", "PermissionsGuard()"),
+        ("LoggingGuard", "LoggingGuard"),
+    ],
+)
+def test_nestjs_non_auth_guards_do_not_authenticate_routes(guard, middleware):
+    result = _analyze(
+        "src/guarded.controller.ts",
+        f"""
+        import {{ Controller, Get, UseGuards }} from "@nestjs/common";
+
+        @Controller("guarded")
+        export class GuardedController {{
+          @Get()
+          @UseGuards({guard})
+          route() {{ return {{}}; }}
+        }}
+        """,
+    )
+
+    assert _nest_route_metadata(result) == [
+        ("GET", "/guarded", [middleware], False),
+    ]
+
+
+def test_nestjs_ignores_unrelated_use_guards_decorator():
+    result = _analyze(
+        "src/guarded.controller.ts",
+        """
+        import { Controller, Get } from "@nestjs/common";
+        import { UseGuards } from "unrelated-package";
+
+        @Controller("guarded")
+        export class GuardedController {
+          @Get()
+          @UseGuards(CustomGuard)
+          route() { return {}; }
+        }
+        """,
+    )
+
+    assert _nest_route_metadata(result) == [
+        ("GET", "/guarded", [], False),
+    ]
+
 
 def test_nestjs_parameter_decorators():
     result = _analyze("src/orders.controller.ts", """
@@ -875,3 +1080,25 @@ def test_tsx_and_syntax_errors():
     assert ok.module.parse_error is None
     bad = _analyze("bad.js", "function (\n")
     assert bad.module.parse_error == "syntax errors (partial parse)"
+
+def test_nestjs_skips_dynamic_guard_expressions():
+    result = _analyze(
+        "src/guarded.controller.ts",
+        """
+        import { Controller, Get, UseGuards } from "@nestjs/common";
+        import { AuthGuard } from "@nestjs/passport";
+
+        const guards = [AuthGuard("jwt")];
+
+        @Controller("guarded")
+        export class GuardedController {
+          @Get()
+          @UseGuards(...guards)
+          route() { return {}; }
+        }
+        """,
+    )
+
+    assert _nest_route_metadata(result) == [
+        ("GET", "/guarded", [], False),
+    ]

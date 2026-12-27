@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Plain `http://` and local paths are refused; use `--local-path` for a checkout.
 
 ### Added
+- **NestJS `@UseGuards()` metadata** (#337): the JavaScript/TypeScript
+  analyzer records static method- and controller-level guards on each route,
+  combining inherited and local guards without duplicates. Authentication
+  inference recognizes `Auth`/`Jwt` guards conservatively; role,
+  permission and throttling guards do not alone imply authentication. Global
+  guard registration is not yet detected.
 - **More email SDKs in the Python analyzer** (#329): Amazon SES through boto3
   (`send_raw_email`, `send_templated_email` and the bulk sends, besides
   `send_email`), Postmark (`postmarker` and `postmark-python`) and Mailgun

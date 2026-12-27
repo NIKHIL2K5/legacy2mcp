@@ -42,6 +42,13 @@ def test_double_quoted_secrets_in_snippets_are_redacted(tmp_path):
     ("rest_framework.permissions.AllowAny", False),
     ("django.contrib.auth.decorators.login_not_required", False),
     ("django.views.decorators.csrf.csrf_exempt", False),
+    ("src/guards.RolesGuard", False),
+    ("@nestjs/throttler.ThrottlerGuard", False),
+    ("src/guards.PermissionsGuard", False),
+    ("src/guards.PermissionsGuard()", False),
+    ("src/guards.LoggingGuard", False),
+    ("@nestjs/passport.AuthGuard", True),
+    ("src/guards.JwtAuthGuard", True),
     ("myapp.auth.cache_page", False),  # the module name says nothing about the decorator
     ("myapp.sessions.timed", False),
     ("logOnRequest", False),  # a name that merely contains "onRequest"
